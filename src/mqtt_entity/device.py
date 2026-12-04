@@ -1,6 +1,5 @@
 """HASS MQTT Device, used for device based discovery."""
 
-import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from json import dumps
@@ -9,8 +8,6 @@ from typing import Any, Literal
 from .entities import MQTTBaseEntity
 from .helpers import DEVREG_ABBREVIATE, ORIGIN_ABBREVIATE, as_dict, hass_abbreviate
 from .utils import slug
-
-_DISCOVERY_DEBOUNCE_S = 5.0
 
 
 def unique_str(topics: Iterable[str]) -> list[str]:
@@ -81,7 +78,6 @@ class MQTTDevice:
     _discovery_cache: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
-    _discovery_flag_at: float | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Post init."""
@@ -101,12 +97,12 @@ class MQTTDevice:
         return slug(str(_id[1] if isinstance(_id, tuple) else _id))
 
     def flag_discovery(self) -> None:
-        """Mark discovery as possibly stale.
+        """Drop the discovery memo so the next ``discovery_info()`` rebuilds.
 
-        The memo is dropped after a short debounce so rapid entity rebuilds
-        batch into one ``discovery_info()`` rebuild.
+        Rapid rebuilds still coalesce: the client poll is the publisher and
+        skips an unchanged payload.
         """
-        self._discovery_flag_at = time.monotonic() + _DISCOVERY_DEBOUNCE_S
+        self._discovery_cache = None
 
     def discovery_info(
         self,
@@ -120,12 +116,6 @@ class MQTTDevice:
         and ``origin`` are not part of the cache key; they must stay stable (or
         flag after they change).
         """
-        if (
-            self._discovery_flag_at is not None
-            and time.monotonic() >= self._discovery_flag_at
-        ):
-            self._discovery_cache = None
-            self._discovery_flag_at = None
         if self._discovery_cache is not None:
             return self._discovery_cache
 

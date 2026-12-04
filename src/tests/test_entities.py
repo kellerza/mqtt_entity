@@ -79,10 +79,8 @@ def test_mqtt_entity() -> None:
     }
 
 
-def test_discovery_info_memo_and_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    """discovery_info is memoized until flag_discovery debounce expires."""
-    now = [100.0]
-    monkeypatch.setattr("mqtt_entity.device.time.monotonic", lambda: now[0])
+def test_discovery_info_memo_and_flag() -> None:
+    """discovery_info is memoized until flag_discovery drops the cache."""
     origin = MQTTOrigin(name="O")
     ent = MQTTSensorEntity(name="a", unique_id="1", state_topic="/a")
     ent2 = MQTTSensorEntity(name="b", unique_id="2", state_topic="/b")
@@ -92,8 +90,6 @@ def test_discovery_info_memo_and_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     dev.components["2"] = ent2
     assert dev.discovery_info(origin=origin)[1] == p1
     dev.flag_discovery()
-    assert dev.discovery_info(origin=origin)[1] == p1
-    now[0] += 6
     assert dev.discovery_info(origin=origin)[1] != p1
 
 

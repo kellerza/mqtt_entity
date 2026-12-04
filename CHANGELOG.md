@@ -11,9 +11,11 @@
 - Optional `mqtt_republish` / `MQTT_REPUBLISH`: seconds after that debounce for one
   follow-up discovery publish (default `0`, disabled).
 - `mqtt-entity[options]` now depends on yamlrocks instead of PyYAML.
-- Cache ``MQTTDevice.discovery_info`` as ``(topic, payload)``; ``flag_discovery()`` invalidates after a 5s debounce.
-  The HA-online client loop republishes only when the compact JSON payload changes.
+- Cache ``MQTTDevice.discovery_info`` as ``(topic, payload)``; ``flag_discovery()`` drops the memo immediately so the next rebuild sees updated number min/max (and similar discovery fields).
+  The client discovery poll republishes only when the compact JSON payload changes.
   Cache clears on HA offline / MQTT disconnect so a real restart still rediscovers.
+- After a ``homeassistant/status`` timeout (no online message), keep that discovery poll running so later
+  ``flag_discovery()`` still publishes.
 - Avoid double discovery publish from a subscribe race on `homeassistant/status`
   (`topic_subscribe` vs `_resubscribe_topics`).
 - Keep `_ha_online` across CONNACK so retained status redelivery after resubscribe

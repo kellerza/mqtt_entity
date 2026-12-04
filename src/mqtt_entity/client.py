@@ -36,6 +36,7 @@ MQTT_EXPLORER_LIMIT = 20000
 _RECONNECT_INTERVAL_SECONDS = 10
 _DISCOVERY_INTERVAL_SECONDS = 5
 _HA_ONLINE_DEBOUNCE_SECONDS = 3
+_HA_STATUS_TIMEOUT_SECONDS = 10
 
 type TopicCallback = (
     Callable[[str, str], Coroutine[Any, Any, None]]
@@ -488,7 +489,7 @@ class MQTTClient(MQTTAsyncClient):
 
         async def _timeout() -> None:
             try:
-                await asyncio.sleep(10)
+                await asyncio.sleep(_HA_STATUS_TIMEOUT_SECONDS)
             except asyncio.CancelledError:
                 return
             _LOG.warning(
@@ -501,6 +502,10 @@ class MQTTClient(MQTTAsyncClient):
                 "MQTT: Your entities will be unavailable if HA restarts",
             )
             await self.publish_discovery_info()
+            # Keep polling so later flag_discovery() still publishes (e.g. RW
+            # number min/max). Offline status cancels the loop as usual.
+            self._ha_online = True
+            self._start_discovery_loop()
 
         timeout = asyncio.create_task(_timeout())
 

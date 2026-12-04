@@ -12,18 +12,31 @@ import pytest
 from paho.mqtt.client import Client
 from paho.mqtt.enums import CallbackAPIVersion
 
-from mqtt_entity import MQTTClient, MQTTDevice, MQTTSelectEntity, MQTTSensorEntity
+from mqtt_entity import (
+    MQTTClient,
+    MQTTDevice,
+    MQTTNumberEntity,
+    MQTTSelectEntity,
+    MQTTSensorEntity,
+)
 from mqtt_entity.client import HA_STATUS_TOPIC, MQTTMatcher2
 from mqtt_entity.options import MQTTOptions
 
 _LOG = logging.getLogger(__name__)
 
 _HA_DEBOUNCE_TEST_SECONDS = 0.02
+_DISCOVERY_INTERVAL_TEST_SECONDS = 0.02
+_HA_STATUS_TIMEOUT_TEST_SECONDS = 0.05
 
 
 async def _wait_ha_debounce() -> None:
     """Wait for patched HA-online debounce to fire."""
     await asyncio.sleep(_HA_DEBOUNCE_TEST_SECONDS * 3)
+
+
+async def _wait_discovery_poll() -> None:
+    """Wait for one patched discovery-loop tick."""
+    await asyncio.sleep(_DISCOVERY_INTERVAL_TEST_SECONDS * 3)
 
 
 def _disco_config_publishes(cmock: MagicMock) -> list:
@@ -784,4 +797,101 @@ async def test_mqtt_republish_cancelled_by_offline() -> None:
         await online("offline", "")
         await asyncio.sleep(republish_delay * 2)
         assert len(_disco_config_publishes(cmock)) == 1
+        mqc._cancel_discovery_loop()
+
+
+def _number_min_from_disco(cmock: MagicMock, *, component: str = "cap") -> float:
+    """Parse ``min`` from the latest device discovery publish."""
+    payload = json.loads(_disco_config_publishes(cmock)[-1].args[1])
+    return float(payload["cmps"][component]["min"])
+
+
+@pytest.mark.asyncio
+async def test_flag_discovery_publishes_number_min_on_poll() -> None:
+    """flag_discovery after a number min change is published on the next poll tick."""
+    with (
+        patch("mqtt_entity.client.AClient") as paho_client_class,
+        patch(
+            "mqtt_entity.client._HA_ONLINE_DEBOUNCE_SECONDS",
+            _HA_DEBOUNCE_TEST_SECONDS,
+        ),
+        patch(
+            "mqtt_entity.client._DISCOVERY_INTERVAL_SECONDS",
+            _DISCOVERY_INTERVAL_TEST_SECONDS,
+        ),
+    ):
+        cmock = paho_client_class.return_value = _mock_paho_client()
+        number = MQTTNumberEntity(
+            name="Prog capacity",
+            unique_id="cap",
+            state_topic="test/cap",
+            command_topic="test/cap/set",
+            min=20,
+            max=100,
+        )
+        mqc = MQTTClient(availability_topic="test/status", clean_entities=0)
+        mqc.devs.append(
+            MQTTDevice(identifiers=["inv1"], name="ss", components={"cap": number})
+        )
+        cmock.is_connected.return_value = True
+        mqc.connect_time = 1
+
+        await mqc.monitor_homeassistant_status()
+        await mqc._on_message_filtered[HA_STATUS_TOPIC]("online", "")
+        await _wait_ha_debounce()
+        assert len(_disco_config_publishes(cmock)) == 1
+        assert _number_min_from_disco(cmock) == 20
+
+        number.min = 10
+        mqc.devs[0].flag_discovery()
+        await _wait_discovery_poll()
+        assert len(_disco_config_publishes(cmock)) == 2
+        assert _number_min_from_disco(cmock) == 10
+
+        await _wait_discovery_poll()
+        assert len(_disco_config_publishes(cmock)) == 2
+        mqc._cancel_discovery_loop()
+
+
+@pytest.mark.asyncio
+async def test_flag_discovery_publishes_after_ha_status_timeout() -> None:
+    """After HA status timeout, the discovery poll still publishes flagged changes."""
+    with (
+        patch("mqtt_entity.client.AClient") as paho_client_class,
+        patch(
+            "mqtt_entity.client._DISCOVERY_INTERVAL_SECONDS",
+            _DISCOVERY_INTERVAL_TEST_SECONDS,
+        ),
+        patch(
+            "mqtt_entity.client._HA_STATUS_TIMEOUT_SECONDS",
+            _HA_STATUS_TIMEOUT_TEST_SECONDS,
+        ),
+    ):
+        cmock = paho_client_class.return_value = _mock_paho_client()
+        number = MQTTNumberEntity(
+            name="Prog capacity",
+            unique_id="cap",
+            state_topic="test/cap",
+            command_topic="test/cap/set",
+            min=20,
+            max=100,
+        )
+        mqc = MQTTClient(availability_topic="test/status", clean_entities=0)
+        mqc.devs.append(
+            MQTTDevice(identifiers=["inv1"], name="ss", components={"cap": number})
+        )
+        cmock.is_connected.return_value = True
+        mqc.connect_time = 1
+
+        await mqc.monitor_homeassistant_status()
+        await asyncio.sleep(_HA_STATUS_TIMEOUT_TEST_SECONDS * 3)
+        assert len(_disco_config_publishes(cmock)) == 1
+        assert _number_min_from_disco(cmock) == 20
+        assert mqc._discovery_task is not None
+
+        number.min = 10
+        mqc.devs[0].flag_discovery()
+        await _wait_discovery_poll()
+        assert len(_disco_config_publishes(cmock)) == 2
+        assert _number_min_from_disco(cmock) == 10
         mqc._cancel_discovery_loop()
